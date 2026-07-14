@@ -2,7 +2,7 @@
 
 ## What Changed
 
-Pi has been stripped of all network-dependent features except for OpenAI-compatible HTTP calls to local inference engines (vllm, ollama, llama.cpp, etc.). This is a full implementation of the plan in `packages/ai/docs/offline-proposal.md`.
+Pi has been stripped of all network-dependent features except for OpenAI-compatible HTTP calls to local inference engines (vllm, ollama, llama.cpp, etc.).
 
 ## Why
 
