@@ -3,12 +3,6 @@
 import { readdirSync, rmSync, writeFileSync } from "fs";
 import { join, dirname } from "path";
 import { fileURLToPath } from "url";
-import {
-	CLOUDFLARE_AI_GATEWAY_ANTHROPIC_BASE_URL,
-	CLOUDFLARE_AI_GATEWAY_COMPAT_BASE_URL,
-	CLOUDFLARE_AI_GATEWAY_OPENAI_BASE_URL,
-	CLOUDFLARE_WORKERS_AI_BASE_URL,
-} from "../src/api/cloudflare.ts";
 import type {
 	AnthropicMessagesCompat,
 	Api,
@@ -17,6 +11,12 @@ import type {
 	OpenAICompletionsCompat,
 	OpenAIResponsesCompat,
 } from "../src/types.ts";
+
+// Cloudflare base URLs (inlined since cloudflare.ts was removed in offline mode)
+const CLOUDFLARE_WORKERS_AI_BASE_URL = "https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/v1";
+const CLOUDFLARE_AI_GATEWAY_OPENAI_BASE_URL = "https://gateway.ai.cloudflare.com/v1/{account_id}/{gateway_id}/openai";
+const CLOUDFLARE_AI_GATEWAY_ANTHROPIC_BASE_URL = "https://gateway.ai.cloudflare.com/v1/{account_id}/{gateway_id}/anthropic";
+const CLOUDFLARE_AI_GATEWAY_COMPAT_BASE_URL = "https://gateway.ai.cloudflare.com/v1/{account_id}/{gateway_id}/compat";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -2241,9 +2241,6 @@ async function generateModels() {
 		if (model.headers) {
 			output += `${indent}\theaders: ${JSON.stringify(model.headers)},\n`;
 		}
-		if (model.compat) {
-			output += `${indent}\tcompat: ${JSON.stringify(model.compat)},\n`;
-		}
 		output += `${indent}\treasoning: ${model.reasoning},\n`;
 		if (model.thinkingLevelMap) {
 			output += `${indent}\tthinkingLevelMap: ${JSON.stringify(model.thinkingLevelMap)},\n`;
@@ -2260,6 +2257,11 @@ async function generateModels() {
 		output += `${indent}\t},\n`;
 		output += `${indent}\tcontextWindow: ${model.contextWindow},\n`;
 		output += `${indent}\tmaxTokens: ${model.maxTokens},\n`;
+		if (model.compat) {
+			if (model.api === "openai-completions" || model.api === "openai-responses" || model.api === "openai-codex-responses") {
+				output += `${indent}\tcompat: ${JSON.stringify(model.compat)},\n`;
+			}
+		}
 		output += `${indent}} satisfies Model<"${model.api}">,\n`;
 		return output;
 	}

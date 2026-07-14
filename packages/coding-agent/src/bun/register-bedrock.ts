@@ -1,4 +1,2 @@
-import { bedrockProviderModule } from "@earendil-works/pi-ai/bedrock-provider";
-import { setBedrockProviderModule } from "@earendil-works/pi-ai/compat";
-
-setBedrockProviderModule(bedrockProviderModule);
+// Bedrock provider was removed in offline mode.
+// This file is kept as a stub since it may be referenced in the build.

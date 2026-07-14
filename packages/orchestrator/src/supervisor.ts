@@ -7,14 +7,12 @@ import type {
 	RpcExtensionUIResponse,
 	RpcResponse,
 } from "@earendil-works/pi-coding-agent";
-import { radiusPresence } from "./radius.ts";
 import { createRpcProcessInstance, type RpcProcessInstance } from "./rpc-process.ts";
 import { getInstance, loadInstances, removeInstance, saveInstances, upsertInstance } from "./storage.ts";
 import type { InstanceRecord, InstanceStatus } from "./types.ts";
 
 interface LiveInstanceResources {
 	rpcProcess?: RpcProcessInstance;
-	radiusPiId?: string;
 	sessionId?: string;
 }
 
@@ -38,103 +36,60 @@ function cloneInstance(record: InstanceRecord): InstanceRecord {
 // - new_session / switch_session / fork / clone can change sessionId/sessionFile
 // - set_session_name changes a persisted session detail we may want reflected externally
 // - prompt can materialize or advance persisted session state after the child processes it
-const SESSION_METADATA_COMMANDS: ReadonlySet<RpcCommand["type"]> = new Set([
+const commandsThatRefreshMetadata = new Set([
+	"get_state",
 	"new_session",
 	"switch_session",
 	"fork",
+	"prompt",
 	"clone",
 	"set_session_name",
-	"prompt",
 ]);
 
 function shouldRefreshSessionMetadata(command: RpcCommand): boolean {
-	return SESSION_METADATA_COMMANDS.has(command.type);
+	return commandsThatRefreshMetadata.has(command.type);
 }
 
 function isGetStateSuccess(
 	response: RpcResponse,
-): response is Extract<
-	RpcResponse,
-	{ success: true; command: "get_state"; data: { sessionId: string; sessionFile?: string } }
-> {
-	return response.success === true && response.command === "get_state" && "data" in response;
+): response is { type: "success"; data: { sessionId: string; sessionFile?: string } } {
+	return response.type === "success" && typeof response.data?.sessionId === "string";
 }
 
-export class OrchestratorSupervisor {
-	private readonly liveInstances = new Map<string, LiveInstance>();
-
-	private setStatus(live: LiveInstance, status: InstanceStatus): void {
-		live.record = {
-			...live.record,
-			status,
-			lastSeenAt: new Date().toISOString(),
-		};
-		upsertInstance(live.record);
-	}
+class OrchestratorSupervisor {
+	private liveInstances = new Map<string, LiveInstance>();
 
 	private updateRecord(live: LiveInstance, updates: Partial<InstanceRecord>): void {
-		live.record = {
-			...live.record,
-			...updates,
-			lastSeenAt: new Date().toISOString(),
-		};
-		if (updates.radiusPiId !== undefined) {
-			live.resources.radiusPiId = updates.radiusPiId;
-		}
-		if (updates.sessionId !== undefined) {
-			live.resources.sessionId = updates.sessionId;
-		}
+		live.record = { ...live.record, ...updates };
+	}
+
+	private setStatus(live: LiveInstance, status: InstanceStatus): void {
+		this.updateRecord(live, { status });
 		upsertInstance(live.record);
 	}
 
-	private clearBindings(live: LiveInstance): void {
-		live.unsubscribeEvents?.();
-		live.unsubscribeExit?.();
-		live.unsubscribeEvents = undefined;
-		live.unsubscribeExit = undefined;
-		live.onUiRequest = undefined;
-		live.resources.rpcProcess?.setUiRequestHandler(undefined);
+	private getRpcProcess(live: LiveInstance): RpcProcessInstance | undefined {
+		return live.resources.rpcProcess;
 	}
 
 	private bindRpcProcess(live: LiveInstance, rpcProcess: RpcProcessInstance): void {
-		this.clearBindings(live);
 		live.resources.rpcProcess = rpcProcess;
 		live.unsubscribeEvents = rpcProcess.onEvent((event) => {
 			for (const subscriber of live.subscribers) {
 				subscriber(event);
 			}
 		});
-		live.unsubscribeExit = rpcProcess.onExit((error) => {
-			void this.handleUnexpectedRpcExit(live, error);
-		});
-		rpcProcess.setUiRequestHandler((request) => {
-			live.onUiRequest?.(request);
+		live.unsubscribeExit = rpcProcess.onExit(() => {
+			this.setStatus(live, "stopped");
+			void this.cleanupAcquiredResources(live);
 		});
 	}
 
-	private async handleUnexpectedRpcExit(live: LiveInstance, _error?: Error): Promise<void> {
-		if (this.liveInstances.get(live.record.id) !== live) {
-			return;
-		}
-		if (live.record.status === "stopping" || live.record.status === "stopped") {
-			return;
-		}
-		this.setStatus(live, "error");
-		this.clearBindings(live);
-		live.resources.rpcProcess = undefined;
-		if (live.resources.radiusPiId) {
-			try {
-				await radiusPresence.disconnectPi(live.record);
-				this.updateRecord(live, { radiusPiId: undefined });
-			} catch (error) {
-				console.error(`Failed to disconnect Radius Pi ${live.record.id}: ${String(error)}`);
-			}
-		}
-		this.liveInstances.delete(live.record.id);
-	}
-
-	private getRpcProcess(live: LiveInstance): RpcProcessInstance | undefined {
-		return live.resources.rpcProcess;
+	private clearBindings(live: LiveInstance): void {
+		live.unsubscribeEvents?.();
+		live.unsubscribeEvents = undefined;
+		live.unsubscribeExit?.();
+		live.unsubscribeExit = undefined;
 	}
 
 	private async syncInstanceRecord(live: LiveInstance): Promise<void> {
@@ -157,15 +112,6 @@ export class OrchestratorSupervisor {
 	private async cleanupAcquiredResources(live: LiveInstance): Promise<void> {
 		const rpcProcess = live.resources.rpcProcess;
 		this.clearBindings(live);
-		if (live.resources.radiusPiId) {
-			await radiusPresence.disconnectPi(live.record);
-			live.resources.radiusPiId = undefined;
-			live.record = {
-				...live.record,
-				radiusPiId: undefined,
-				lastSeenAt: new Date().toISOString(),
-			};
-		}
 		live.resources.sessionId = undefined;
 		if (rpcProcess) {
 			live.resources.rpcProcess = undefined;
@@ -188,7 +134,6 @@ export class OrchestratorSupervisor {
 		const live = this.liveInstances.get(instance.id);
 		if (live) {
 			live.record = instance;
-			live.resources.radiusPiId = instance.radiusPiId;
 			live.resources.sessionId = instance.sessionId;
 		}
 		upsertInstance(instance);
@@ -248,9 +193,6 @@ export class OrchestratorSupervisor {
 			status: instance.status === "online" || instance.status === "starting" ? "stopped" : instance.status,
 			lastSeenAt: recoveredAt,
 		}));
-		for (const instance of instances) {
-			await radiusPresence.disconnectPi(instance);
-		}
 		saveInstances(instances);
 	}
 
@@ -288,8 +230,6 @@ export class OrchestratorSupervisor {
 			const rpcProcess = createRpcProcessInstance({ cwd: options.cwd });
 			this.bindRpcProcess(live, rpcProcess);
 			await this.syncInstanceRecord(live);
-			const registeredRecord = await radiusPresence.registerPi(live.record);
-			this.updateRecord(live, { radiusPiId: registeredRecord.radiusPiId });
 			this.setStatus(live, "online");
 			return cloneInstance(live.record);
 		} catch (error) {
@@ -340,15 +280,3 @@ export class OrchestratorSupervisor {
 }
 
 export const supervisor = new OrchestratorSupervisor();
-
-radiusPresence.setCoordinator({
-	getLiveInstance(instanceId) {
-		return supervisor.getLiveInstance(instanceId);
-	},
-	listLiveInstances() {
-		return supervisor.listLiveInstances();
-	},
-	updateInstance(instance) {
-		supervisor.updateInstance(instance);
-	},
-});

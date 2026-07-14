@@ -1,37 +1,16 @@
-import type { Message } from "../types.ts";
+// Stub - GitHub Copilot provider was removed in offline mode.
+// These functions are still imported by openai-completions.ts and openai-responses.ts.
 
-// Copilot expects X-Initiator to indicate whether the request is user-initiated
-// or agent-initiated (e.g. follow-up after assistant/tool messages).
-export function inferCopilotInitiator(messages: Message[]): "user" | "agent" {
-	const last = messages[messages.length - 1];
-	return last && last.role !== "user" ? "agent" : "user";
+import type { Context } from "../types.ts";
+
+export function buildCopilotDynamicHeaders(
+	_model: { baseUrl?: string; provider?: string },
+	_context: Context,
+	_options?: { sessionId?: string },
+): Record<string, string> {
+	return {};
 }
 
-// Copilot requires Copilot-Vision-Request header when sending images
-export function hasCopilotVisionInput(messages: Message[]): boolean {
-	return messages.some((msg) => {
-		if (msg.role === "user" && Array.isArray(msg.content)) {
-			return msg.content.some((c) => c.type === "image");
-		}
-		if (msg.role === "toolResult" && Array.isArray(msg.content)) {
-			return msg.content.some((c) => c.type === "image");
-		}
-		return false;
-	});
-}
-
-export function buildCopilotDynamicHeaders(params: {
-	messages: Message[];
-	hasImages: boolean;
-}): Record<string, string> {
-	const headers: Record<string, string> = {
-		"X-Initiator": inferCopilotInitiator(params.messages),
-		"Openai-Intent": "conversation-edits",
-	};
-
-	if (params.hasImages) {
-		headers["Copilot-Vision-Request"] = "true";
-	}
-
-	return headers;
+export function hasCopilotVisionInput(_context: Context): boolean {
+	return false;
 }

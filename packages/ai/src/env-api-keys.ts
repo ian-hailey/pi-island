@@ -28,37 +28,36 @@ import { getProviderEnvValue } from "./utils/provider-env.ts";
 
 let cachedVertexAdcCredentialsExists: boolean | null = null;
 
+/** @returns true when the path exists, false when it doesn't (or fs is unavailable). */
+function pathExists(path: string): boolean {
+	return _existsSync ? _existsSync(path) : false;
+}
+
 function hasVertexAdcCredentials(env?: ProviderEnv): boolean {
 	const explicitCredentialsPath = env?.GOOGLE_APPLICATION_CREDENTIALS;
 	if (explicitCredentialsPath) {
-		return _existsSync ? _existsSync(explicitCredentialsPath) : false;
+		return pathExists(explicitCredentialsPath);
 	}
 
 	if (cachedVertexAdcCredentialsExists === null) {
-		// If node modules haven't loaded yet (async import race at startup),
-		// return false WITHOUT caching so the next call retries once they're ready.
-		// Only cache false permanently in a browser environment where fs is never available.
 		if (!_existsSync || !_homedir || !_join) {
 			const isNode = typeof process !== "undefined" && (process.versions?.node || process.versions?.bun);
 			if (!isNode) {
-				// Definitively in a browser — safe to cache false permanently
 				cachedVertexAdcCredentialsExists = false;
 			}
 			return false;
 		}
 
-		// Check GOOGLE_APPLICATION_CREDENTIALS env var first (standard way)
 		const gacPath = getProviderEnvValue("GOOGLE_APPLICATION_CREDENTIALS", env);
 		if (gacPath) {
-			cachedVertexAdcCredentialsExists = _existsSync(gacPath);
+			cachedVertexAdcCredentialsExists = pathExists(gacPath);
 		} else {
-			// Fall back to default ADC path (lazy evaluation)
-			cachedVertexAdcCredentialsExists = _existsSync(
+			cachedVertexAdcCredentialsExists = pathExists(
 				_join(_homedir(), ".config", "gcloud", "application_default_credentials.json"),
 			);
 		}
 	}
-	return cachedVertexAdcCredentialsExists;
+	return cachedVertexAdcCredentialsExists === true;
 }
 
 function getApiKeyEnvVars(provider: string): readonly string[] | undefined {
@@ -72,38 +71,8 @@ function getApiKeyEnvVars(provider: string): readonly string[] | undefined {
 	}
 
 	const envMap: Record<string, string> = {
-		"ant-ling": "ANT_LING_API_KEY",
 		openai: "OPENAI_API_KEY",
-		"azure-openai-responses": "AZURE_OPENAI_API_KEY",
-		nvidia: "NVIDIA_API_KEY",
-		deepseek: "DEEPSEEK_API_KEY",
-		google: "GEMINI_API_KEY",
-		"google-vertex": "GOOGLE_CLOUD_API_KEY",
-		groq: "GROQ_API_KEY",
-		cerebras: "CEREBRAS_API_KEY",
-		xai: "XAI_API_KEY",
-		radius: "PI_GATEWAY_API_KEY",
-		openrouter: "OPENROUTER_API_KEY",
-		"vercel-ai-gateway": "AI_GATEWAY_API_KEY",
-		zai: "ZAI_API_KEY",
-		"zai-coding-cn": "ZAI_CODING_CN_API_KEY",
-		mistral: "MISTRAL_API_KEY",
-		minimax: "MINIMAX_API_KEY",
-		"minimax-cn": "MINIMAX_CN_API_KEY",
-		moonshotai: "MOONSHOT_API_KEY",
-		"moonshotai-cn": "MOONSHOT_API_KEY",
-		huggingface: "HF_TOKEN",
-		fireworks: "FIREWORKS_API_KEY",
-		together: "TOGETHER_API_KEY",
-		opencode: "OPENCODE_API_KEY",
-		"opencode-go": "OPENCODE_API_KEY",
-		"kimi-coding": "KIMI_API_KEY",
-		"cloudflare-workers-ai": "CLOUDFLARE_API_KEY",
-		"cloudflare-ai-gateway": "CLOUDFLARE_API_KEY",
-		xiaomi: "XIAOMI_API_KEY",
-		"xiaomi-token-plan-cn": "XIAOMI_TOKEN_PLAN_CN_API_KEY",
-		"xiaomi-token-plan-ams": "XIAOMI_TOKEN_PLAN_AMS_API_KEY",
-		"xiaomi-token-plan-sgp": "XIAOMI_TOKEN_PLAN_SGP_API_KEY",
+		"openai-codex": "OPENAI_CODEX_API_KEY",
 	};
 
 	const envVar = envMap[provider];
