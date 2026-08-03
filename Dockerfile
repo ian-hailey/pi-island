@@ -97,6 +97,6 @@ RUN mkdir -p /pi-dist/theme /pi-dist/assets /pi-dist/export-html/vendor && \
     cp -r packages/coding-agent/examples /pi-dist/
 
 # Output stage — just the binary + its runtime assets
-FROM scratch AS output
+FROM alpine:3.20 AS output
 
 COPY --from=binary-builder /pi-dist /pi-dist

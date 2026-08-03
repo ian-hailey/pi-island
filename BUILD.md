@@ -13,8 +13,14 @@ Everything runs inside Docker — no Node.js, npm, or Bun required on the host.
 # Build the Docker image (handles everything: npm install, ts compile, bun compile)
 docker build -t pi-builder .
 
-# Extract the binary and runtime assets to ./pi-dist/
-docker run --rm -v "$(pwd)/pi-dist:/out" pi-builder sh -c "cp -r /pi-dist/ /out/"
+# Extract the binary and runtime assets to ./pi-dist/ (ownership set to current user)
+docker run --rm -v "$(pwd)/pi-dist:/out" pi-builder sh -c "cp -r /pi-dist/. /out/ && chown -R $(id -u):$(id -g) /out/"
+```
+
+Or using docker-compose:
+
+```bash
+docker compose run --rm extract
 ```
 
 The binary is at `./pi-dist/pi`.
@@ -37,7 +43,13 @@ Same as above — the Dockerfile detects `aarch64` and sets the Bun target to `b
 
 ```bash
 docker build -t pi-builder .
-docker run --rm -v "$(pwd)/pi-dist:/out" pi-builder sh -c "cp -r /pi-dist/ /out/"
+docker run --rm -v "$(pwd)/pi-dist:/out" pi-builder sh -c "cp -r /pi-dist/. /out/ && chown -R $(id -u):$(id -g) /out/"
+```
+
+Or using docker-compose:
+
+```bash
+docker compose run --rm extract
 ```
 
 ## Build for macOS (native, no Docker)

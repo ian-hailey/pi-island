@@ -1,0 +1,15 @@
+services:
+  builder:
+    image: pi-builder
+    build: .
+
+  extract:
+    image: pi-builder
+    environment:
+      - HOST_UID=1000
+      - HOST_GID=1000
+    volumes:
+      - ./pi-dist:/out
+    command: sh -c "cp -r /pi-dist/. /out/ && chown -R $$HOST_UID:$$HOST_GID /out/"
+    depends_on:
+      - builder
