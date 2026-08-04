@@ -20,6 +20,7 @@ import {
 } from "@earendil-works/pi-ai/compat";
 import { registerOAuthProvider, resetOAuthProviders } from "@earendil-works/pi-ai/oauth";
 import { existsSync, readFileSync } from "fs";
+import { isIP } from "net";
 import { join } from "path";
 import { type Static, Type } from "typebox";
 import { Compile } from "typebox/compile";
@@ -292,6 +293,61 @@ interface CustomModelsResult {
 
 function emptyCustomModelsResult(error?: string): CustomModelsResult {
 	return { models: [], overrides: new Map(), modelOverrides: new Map(), error };
+}
+
+/**
+ * Check if a hostname resolves to a private/local network address.
+ * Accepts loopback (127.0.0.0/8, ::1), RFC 1918 private IPv4 ranges
+ * (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16), IPv6 unique local (fc00::/7),
+ * and the literal hostname "localhost".
+ */
+function isPrivateOrLocalHostname(hostname: string): boolean {
+	const host = hostname.replace(/^\[|\]$/g, "").toLowerCase();
+	if (host === "localhost") return true;
+
+	const family = isIP(host);
+	if (family === 4) {
+		const [a, b] = host.split(".").map(Number);
+		if (a === 127) return true;
+		if (a === 10) return true;
+		if (a === 172 && b >= 16 && b <= 31) return true;
+		if (a === 192 && b === 168) return true;
+		return false;
+	}
+	if (family === 6) {
+		if (host === "::1") return true;
+		if (host.toLowerCase().startsWith("fc") || host.toLowerCase().startsWith("fd")) return true;
+		return false;
+	}
+	return false;
+}
+
+/**
+ * Validate that a baseUrl points to a private/local network address.
+ * Throws an Error with a descriptive message when the address is not allowed.
+ */
+function assertPrivateOrLocalBaseUrl(context: string, baseUrl: string): void {
+	let parsed: URL;
+	try {
+		parsed = new URL(baseUrl);
+	} catch {
+		throw new Error(
+			`${context}: invalid "baseUrl" "${baseUrl}". Must be a valid URL using a private/local network address.`,
+		);
+	}
+
+	const protocol = parsed.protocol;
+	if (protocol !== "http:" && protocol !== "https:") {
+		throw new Error(
+			`${context}: invalid "baseUrl" "${baseUrl}". Only http:// and https:// are allowed.`,
+		);
+	}
+
+	if (!isPrivateOrLocalHostname(parsed.hostname)) {
+		throw new Error(
+			`${context}: "baseUrl" must use a private/local network address (RFC 1918, loopback, or localhost), got: ${parsed.hostname}`,
+		);
+	}
 }
 
 function mergeCompat(
@@ -578,6 +634,10 @@ export class ModelRegistry {
 			const hasModelOverrides =
 				providerConfig.modelOverrides && Object.keys(providerConfig.modelOverrides).length > 0;
 
+			if (providerConfig.baseUrl) {
+				assertPrivateOrLocalBaseUrl(`Provider ${providerName}`, providerConfig.baseUrl);
+			}
+
 			if (providerConfig.oauth && !providerConfig.baseUrl) {
 				throw new Error(`Provider ${providerName}: "baseUrl" is required when "oauth" is set.`);
 			}
@@ -600,6 +660,10 @@ export class ModelRegistry {
 			// inherited from built-in models. Auth comes from env vars / auth storage.
 
 			for (const modelDef of models) {
+				if (modelDef.baseUrl) {
+					assertPrivateOrLocalBaseUrl(`Provider ${providerName}, model ${modelDef.id}`, modelDef.baseUrl);
+				}
+
 				const hasModelApi = !!modelDef.api;
 
 				if (!hasProviderApi && !hasModelApi && !isBuiltIn) {

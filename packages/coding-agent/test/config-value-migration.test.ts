@@ -101,7 +101,7 @@ describe("config value env var syntax migration", () => {
 					{
 						providers: {
 							"custom-provider": {
-								baseUrl: "https://example.com/v1",
+								baseUrl: "http://localhost/v1",
 								apiKey: "CUSTOM_API_KEY",
 								api: "openai-completions",
 								headers: {

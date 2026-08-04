@@ -63,13 +63,13 @@ describe("radius oauth provider", () => {
 describe("radius models via ModelRegistry", () => {
 	it("injects catalog models from the stored credential", () => {
 		const registry = ModelRegistry.inMemory(
-			AuthStorage.inMemory({ radius: radiusOAuthCredential("https://radius.example.com/v1") }),
+			AuthStorage.inMemory({ radius: radiusOAuthCredential("http://localhost:9000/v1") }),
 		);
 
 		const auto = registry.find(RADIUS_PROVIDER_ID, "auto");
 		expect(auto).toBeDefined();
 		expect(auto?.api).toBe("pi-messages");
-		expect(auto?.baseUrl).toBe("https://radius.example.com/v1");
+		expect(auto?.baseUrl).toBe("http://localhost:9000/v1");
 		expect(auto?.name).toBe("Radius Auto");
 
 		// byok ids are registered verbatim
@@ -90,7 +90,7 @@ describe("radius models via ModelRegistry", () => {
 
 	it("keeps radius models across registry refresh", () => {
 		const registry = ModelRegistry.inMemory(
-			AuthStorage.inMemory({ radius: radiusOAuthCredential("https://radius.example.com/v1") }),
+			AuthStorage.inMemory({ radius: radiusOAuthCredential("http://localhost:9000/v1") }),
 		);
 
 		registry.refresh();

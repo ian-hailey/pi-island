@@ -83,7 +83,7 @@ describe("ModelRegistry", () => {
 		name: "Test OpenAI Model",
 		api: "openai-completions",
 		provider: "openai",
-		baseUrl: "https://api.openai.com/v1",
+		baseUrl: "http://localhost:9001/v1",
 		reasoning: false,
 		input: ["text"],
 		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
@@ -98,7 +98,7 @@ describe("ModelRegistry", () => {
 	describe("baseUrl override (no custom models)", () => {
 		test("overriding baseUrl keeps all built-in models", () => {
 			writeRawModelsJson({
-				anthropic: overrideConfig("https://my-proxy.example.com/v1"),
+				anthropic: overrideConfig("http://localhost:8080/v1"),
 			});
 
 			const registry = ModelRegistry.create(authStorage, modelsJsonPath);
@@ -111,7 +111,7 @@ describe("ModelRegistry", () => {
 
 		test("overriding baseUrl changes URL on all built-in models", () => {
 			writeRawModelsJson({
-				anthropic: overrideConfig("https://my-proxy.example.com/v1"),
+				anthropic: overrideConfig("http://localhost:8080/v1"),
 			});
 
 			const registry = ModelRegistry.create(authStorage, modelsJsonPath);
@@ -119,13 +119,13 @@ describe("ModelRegistry", () => {
 
 			// All models should have the new baseUrl
 			for (const model of anthropicModels) {
-				expect(model.baseUrl).toBe("https://my-proxy.example.com/v1");
+				expect(model.baseUrl).toBe("http://localhost:8080/v1");
 			}
 		});
 
 		test("overriding headers resolves at request time", async () => {
 			writeRawModelsJson({
-				anthropic: overrideConfig("https://my-proxy.example.com/v1", {
+				anthropic: overrideConfig("http://localhost:8080/v1", {
 					"X-Custom-Header": "custom-value",
 				}),
 			});
@@ -166,7 +166,7 @@ describe("ModelRegistry", () => {
 
 		test("baseUrl-only override does not affect other providers", () => {
 			writeRawModelsJson({
-				anthropic: overrideConfig("https://my-proxy.example.com/v1"),
+				anthropic: overrideConfig("http://localhost:8080/v1"),
 			});
 
 			const registry = ModelRegistry.create(authStorage, modelsJsonPath);
@@ -174,16 +174,16 @@ describe("ModelRegistry", () => {
 
 			// Google models should still have their original baseUrl
 			expect(googleModels.length).toBeGreaterThan(0);
-			expect(googleModels[0].baseUrl).not.toBe("https://my-proxy.example.com/v1");
+			expect(googleModels[0].baseUrl).not.toBe("http://localhost:8080/v1");
 		});
 
 		test("can mix baseUrl override and models merge", () => {
 			writeRawModelsJson({
 				// baseUrl-only for anthropic
-				anthropic: overrideConfig("https://anthropic-proxy.example.com/v1"),
+				anthropic: overrideConfig("http://localhost:8081/v1"),
 				// Add custom model for google (merged with built-ins)
 				google: providerConfig(
-					"https://google-proxy.example.com/v1",
+					"http://localhost:8082/v1",
 					[{ id: "gemini-custom" }],
 					"google-generative-ai",
 				),
@@ -194,7 +194,7 @@ describe("ModelRegistry", () => {
 			// Anthropic: multiple built-in models with new baseUrl
 			const anthropicModels = getModelsForProvider(registry, "anthropic");
 			expect(anthropicModels.length).toBeGreaterThan(1);
-			expect(anthropicModels[0].baseUrl).toBe("https://anthropic-proxy.example.com/v1");
+			expect(anthropicModels[0].baseUrl).toBe("http://localhost:8081/v1");
 
 			// Google: built-ins plus custom model
 			const googleModels = getModelsForProvider(registry, "google");
@@ -204,19 +204,138 @@ describe("ModelRegistry", () => {
 
 		test("refresh() picks up baseUrl override changes", () => {
 			writeRawModelsJson({
-				anthropic: overrideConfig("https://first-proxy.example.com/v1"),
+				anthropic: overrideConfig("http://localhost:8081/v1"),
 			});
 			const registry = ModelRegistry.create(authStorage, modelsJsonPath);
 
-			expect(getModelsForProvider(registry, "anthropic")[0].baseUrl).toBe("https://first-proxy.example.com/v1");
+			expect(getModelsForProvider(registry, "anthropic")[0].baseUrl).toBe("http://localhost:8081/v1");
 
 			// Update and refresh
 			writeRawModelsJson({
-				anthropic: overrideConfig("https://second-proxy.example.com/v1"),
+				anthropic: overrideConfig("http://localhost:8082/v1"),
 			});
 			registry.refresh();
 
-			expect(getModelsForProvider(registry, "anthropic")[0].baseUrl).toBe("https://second-proxy.example.com/v1");
+			expect(getModelsForProvider(registry, "anthropic")[0].baseUrl).toBe("http://localhost:8082/v1");
+		});
+	});
+
+	describe("baseUrl private network validation", () => {
+		test("rejects public baseUrl in provider config", () => {
+			writeRawModelsJson({
+				"custom-provider": {
+					baseUrl: "https://public.example.com/v1",
+					apiKey: "test-key",
+					api: "openai-completions",
+					models: [{ id: "custom-model" }],
+				},
+			});
+
+			const registry = ModelRegistry.create(authStorage, modelsJsonPath);
+			expect(registry.getError()).toContain("Provider custom-provider");
+			expect(registry.getError()).toContain("private/local network address");
+		});
+
+		test("rejects public baseUrl at model level", () => {
+			writeRawModelsJson({
+				"custom-provider": {
+					baseUrl: "http://localhost:8080/v1",
+					apiKey: "test-key",
+					models: [
+						{
+							id: "custom-model",
+							api: "openai-completions",
+							baseUrl: "https://public.example.com/v1",
+						},
+					],
+				},
+			});
+
+			const registry = ModelRegistry.create(authStorage, modelsJsonPath);
+			expect(registry.getError()).toContain("Provider custom-provider, model custom-model");
+			expect(registry.getError()).toContain("private/local network address");
+		});
+
+		test("accepts RFC 1918 private IPv4 ranges", () => {
+			for (const baseUrl of [
+				"http://10.0.0.1/v1",
+				"http://172.16.0.1/v1",
+				"http://172.31.255.255/v1",
+				"http://192.168.1.1/v1",
+			]) {
+				writeRawModelsJson({
+					"custom-provider": {
+						baseUrl,
+						apiKey: "test-key",
+						api: "openai-completions",
+						models: [{ id: "custom-model" }],
+					},
+				});
+
+				const registry = ModelRegistry.create(authStorage, modelsJsonPath);
+				expect(registry.getError()).toBeUndefined();
+				expect(registry.find("custom-provider", "custom-model")).toBeDefined();
+			}
+		});
+
+		test("accepts loopback addresses and localhost", () => {
+			for (const baseUrl of [
+				"http://127.0.0.1/v1",
+				"http://localhost/v1",
+				"http://[::1]/v1",
+			]) {
+				writeRawModelsJson({
+					"custom-provider": {
+						baseUrl,
+						apiKey: "test-key",
+						api: "openai-completions",
+						models: [{ id: "custom-model" }],
+					},
+				});
+
+				const registry = ModelRegistry.create(authStorage, modelsJsonPath);
+				expect(registry.getError()).toBeUndefined();
+				const model = registry.find("custom-provider", "custom-model");
+				expect(model).toBeDefined();
+				expect(model?.baseUrl).toBe(baseUrl);
+			}
+		});
+
+		test("rejects public IPv4 addresses", () => {
+			for (const baseUrl of [
+				"http://8.8.8.8/v1",
+				"http://1.2.3.4/v1",
+				"http://203.0.113.5/v1",
+				"http://172.32.0.1/v1",
+				"http://11.0.0.1/v1",
+				"http://192.169.0.1/v1",
+			]) {
+				writeRawModelsJson({
+					"custom-provider": {
+						baseUrl,
+						apiKey: "test-key",
+						api: "openai-completions",
+						models: [{ id: "custom-model" }],
+					},
+				});
+
+				const registry = ModelRegistry.create(authStorage, modelsJsonPath);
+				expect(registry.getError()).toContain("private/local network address");
+			}
+		});
+
+		test("rejects non-http(s) protocols", () => {
+			writeRawModelsJson({
+				"custom-provider": {
+					baseUrl: "ftp://192.168.1.1",
+					apiKey: "test-key",
+					api: "openai-completions",
+					models: [{ id: "custom-model" }],
+				},
+			});
+
+			const registry = ModelRegistry.create(authStorage, modelsJsonPath);
+			expect(registry.getError()).toContain("Only http:// and https:// are allowed");
 		});
 	});
 
@@ -243,7 +362,7 @@ describe("ModelRegistry", () => {
 			const model = registry.find("openrouter", "fake-provider/fake-model");
 			expect(model).toBeDefined();
 			expect(model?.api).toBe("openai-completions");
-			expect(model?.baseUrl).toBe("https://openrouter.ai/api/v1");
+			expect(model?.baseUrl).toBe("http://localhost:9002/v1");
 		});
 
 		test("non-built-in provider custom models still require baseUrl", () => {
@@ -267,7 +386,7 @@ describe("ModelRegistry", () => {
 
 		test("custom provider with same name as built-in merges with built-in models", () => {
 			writeModelsJson({
-				anthropic: providerConfig("https://my-proxy.example.com/v1", [{ id: "claude-custom" }]),
+				anthropic: providerConfig("http://localhost:8080/v1", [{ id: "claude-custom" }]),
 			});
 
 			const registry = ModelRegistry.create(authStorage, modelsJsonPath);
@@ -281,7 +400,7 @@ describe("ModelRegistry", () => {
 		test("custom model with same id replaces built-in model by id", () => {
 			writeModelsJson({
 				openrouter: providerConfig(
-					"https://my-proxy.example.com/v1",
+					"http://localhost:8080/v1",
 					[{ id: "anthropic/claude-sonnet-4" }],
 					"openai-completions",
 				),
@@ -292,12 +411,12 @@ describe("ModelRegistry", () => {
 			const sonnetModels = models.filter((m) => m.id === "anthropic/claude-sonnet-4");
 
 			expect(sonnetModels).toHaveLength(1);
-			expect(sonnetModels[0].baseUrl).toBe("https://my-proxy.example.com/v1");
+			expect(sonnetModels[0].baseUrl).toBe("http://localhost:8080/v1");
 		});
 
 		test("custom provider with same name as built-in does not affect other built-in providers", () => {
 			writeModelsJson({
-				anthropic: providerConfig("https://my-proxy.example.com/v1", [{ id: "claude-custom" }]),
+				anthropic: providerConfig("http://localhost:8080/v1", [{ id: "claude-custom" }]),
 			});
 
 			const registry = ModelRegistry.create(authStorage, modelsJsonPath);
@@ -308,21 +427,21 @@ describe("ModelRegistry", () => {
 
 		test("provider-level baseUrl applies to both built-in and custom models", () => {
 			writeModelsJson({
-				anthropic: providerConfig("https://merged-proxy.example.com/v1", [{ id: "claude-custom" }]),
+				anthropic: providerConfig("http://localhost:8083/v1", [{ id: "claude-custom" }]),
 			});
 
 			const registry = ModelRegistry.create(authStorage, modelsJsonPath);
 			const anthropicModels = getModelsForProvider(registry, "anthropic");
 
 			for (const model of anthropicModels) {
-				expect(model.baseUrl).toBe("https://merged-proxy.example.com/v1");
+				expect(model.baseUrl).toBe("http://localhost:8083/v1");
 			}
 		});
 
 		test("provider-level compat applies to custom models", () => {
 			writeRawModelsJson({
 				demo: {
-					baseUrl: "https://example.com/v1",
+					baseUrl: "http://localhost/v1",
 					apiKey: "DEMO_KEY",
 					api: "openai-completions",
 					compat: {
@@ -352,7 +471,7 @@ describe("ModelRegistry", () => {
 		test("model-level compat overrides provider-level compat for custom models", () => {
 			writeRawModelsJson({
 				demo: {
-					baseUrl: "https://example.com/v1",
+					baseUrl: "http://localhost/v1",
 					apiKey: "DEMO_KEY",
 					api: "openai-completions",
 					compat: {
@@ -407,7 +526,7 @@ describe("ModelRegistry", () => {
 		test("model schema accepts thinkingLevelMap and compat schema accepts supportsStrictMode and cacheControlFormat", () => {
 			writeRawModelsJson({
 				demo: {
-					baseUrl: "https://example.com/v1",
+					baseUrl: "http://localhost/v1",
 					apiKey: "DEMO_KEY",
 					api: "openai-completions",
 					models: [
@@ -444,7 +563,7 @@ describe("ModelRegistry", () => {
 		test("compat schema accepts chat template thinking configuration", () => {
 			writeRawModelsJson({
 				demo: {
-					baseUrl: "https://example.com/v1",
+					baseUrl: "http://localhost/v1",
 					apiKey: "DEMO_KEY",
 					api: "openai-completions",
 					models: [
@@ -481,7 +600,7 @@ describe("ModelRegistry", () => {
 		test("compat schema accepts Anthropic eager tool input streaming flag", () => {
 			writeRawModelsJson({
 				demo: {
-					baseUrl: "https://example.com",
+					baseUrl: "http://localhost",
 					apiKey: "DEMO_KEY",
 					api: "anthropic-messages",
 					compat: {
@@ -510,7 +629,7 @@ describe("ModelRegistry", () => {
 		test("compat schema accepts long cache retention flag", () => {
 			writeRawModelsJson({
 				demo: {
-					baseUrl: "https://example.com",
+					baseUrl: "http://localhost",
 					apiKey: "DEMO_KEY",
 					api: "anthropic-messages",
 					compat: {
@@ -539,13 +658,13 @@ describe("ModelRegistry", () => {
 		test("model-level baseUrl overrides provider-level baseUrl for custom models", () => {
 			writeRawModelsJson({
 				"opencode-go": {
-					baseUrl: "https://opencode.ai/zen/go/v1",
+					baseUrl: "http://localhost:9003/v1",
 					apiKey: "TEST_KEY",
 					models: [
 						{
 							id: "minimax-m2.5",
 							api: "anthropic-messages",
-							baseUrl: "https://opencode.ai/zen/go",
+							baseUrl: "http://localhost:9003/go",
 							reasoning: true,
 							input: ["text"],
 							cost: { input: 0.3, output: 1.2, cacheRead: 0.03, cacheWrite: 0 },
@@ -569,14 +688,14 @@ describe("ModelRegistry", () => {
 			const m25 = registry.find("opencode-go", "minimax-m2.5");
 			const glm5 = registry.find("opencode-go", "glm-5");
 
-			expect(m25?.baseUrl).toBe("https://opencode.ai/zen/go");
-			expect(glm5?.baseUrl).toBe("https://opencode.ai/zen/go/v1");
+			expect(m25?.baseUrl).toBe("http://localhost:9003/go");
+			expect(glm5?.baseUrl).toBe("http://localhost:9003/v1");
 		});
 
 		test("modelOverrides still apply when provider also defines models", () => {
 			writeRawModelsJson({
 				openrouter: {
-					baseUrl: "https://my-proxy.example.com/v1",
+					baseUrl: "http://localhost:8080/v1",
 					apiKey: "OPENROUTER_API_KEY",
 					api: "openai-completions",
 					models: [
@@ -609,14 +728,14 @@ describe("ModelRegistry", () => {
 
 		test("refresh() reloads merged custom models from disk", () => {
 			writeModelsJson({
-				anthropic: providerConfig("https://first-proxy.example.com/v1", [{ id: "claude-custom" }]),
+				anthropic: providerConfig("http://localhost:8081/v1", [{ id: "claude-custom" }]),
 			});
 			const registry = ModelRegistry.create(authStorage, modelsJsonPath);
 			expect(getModelsForProvider(registry, "anthropic").some((m) => m.id === "claude-custom")).toBe(true);
 
 			// Update and refresh
 			writeModelsJson({
-				anthropic: providerConfig("https://second-proxy.example.com/v1", [{ id: "claude-custom-2" }]),
+				anthropic: providerConfig("http://localhost:8082/v1", [{ id: "claude-custom-2" }]),
 			});
 			registry.refresh();
 
@@ -628,7 +747,7 @@ describe("ModelRegistry", () => {
 
 		test("removing custom models from models.json keeps built-in provider models", () => {
 			writeModelsJson({
-				anthropic: providerConfig("https://proxy.example.com/v1", [{ id: "claude-custom" }]),
+				anthropic: providerConfig("http://localhost:8084/v1", [{ id: "claude-custom" }]),
 			});
 			const registry = ModelRegistry.create(authStorage, modelsJsonPath);
 			expect(getModelsForProvider(registry, "anthropic").some((m) => m.id === "claude-custom")).toBe(true);
@@ -738,7 +857,7 @@ describe("ModelRegistry", () => {
 		test("model override combined with baseUrl override", () => {
 			writeRawModelsJson({
 				openrouter: {
-					baseUrl: "https://my-proxy.example.com/v1",
+					baseUrl: "http://localhost:8080/v1",
 					modelOverrides: {
 						"anthropic/claude-sonnet-4": {
 							name: "Proxied Sonnet",
@@ -752,12 +871,12 @@ describe("ModelRegistry", () => {
 			const sonnet = models.find((m) => m.id === "anthropic/claude-sonnet-4");
 
 			// Both overrides should apply
-			expect(sonnet?.baseUrl).toBe("https://my-proxy.example.com/v1");
+			expect(sonnet?.baseUrl).toBe("http://localhost:8080/v1");
 			expect(sonnet?.name).toBe("Proxied Sonnet");
 
 			// Other models should have the baseUrl but not the name override
 			const opus = models.find((m) => m.id === "anthropic/claude-opus-4");
-			expect(opus?.baseUrl).toBe("https://my-proxy.example.com/v1");
+			expect(opus?.baseUrl).toBe("http://localhost:8080/v1");
 			expect(opus?.name).not.toBe("Proxied Sonnet");
 		});
 
@@ -897,7 +1016,7 @@ describe("ModelRegistry", () => {
 
 			registry.registerProvider("named-provider", {
 				name: "Named Provider",
-				baseUrl: "https://provider.test/v1",
+				baseUrl: "http://localhost:9000/v1",
 				apiKey: "test-key",
 				api: "openai-completions",
 				models: [
@@ -915,7 +1034,7 @@ describe("ModelRegistry", () => {
 			expect(registry.getProviderDisplayName("named-provider")).toBe("Named Provider");
 
 			registry.registerProvider("oauth-provider", {
-				baseUrl: "https://provider.test/v1",
+				baseUrl: "http://localhost:9000/v1",
 				api: "openai-completions",
 				oauth: {
 					name: "OAuth Provider",
@@ -959,7 +1078,7 @@ describe("ModelRegistry", () => {
 
 			const registry = ModelRegistry.create(authStorage, modelsJsonPath);
 			registry.registerProvider("extension-provider", {
-				baseUrl: "https://provider.test/v1",
+				baseUrl: "http://localhost:9000/v1",
 				apiKey: "test-key",
 				api: "openai-completions",
 				models: [
@@ -1040,7 +1159,7 @@ describe("ModelRegistry", () => {
 				const registry = ModelRegistry.create(authStorage, modelsJsonPath);
 
 				registry.registerProvider("literal-provider", {
-					...providerConfig("https://provider.test/v1", [{ id: "demo-model" }], "openai-completions"),
+					...providerConfig("http://localhost:9000/v1", [{ id: "demo-model" }], "openai-completions"),
 					apiKey: "CUSTOM_NAME",
 					headers: { Authorization: "BEARER" },
 					models: [
@@ -1098,7 +1217,7 @@ describe("ModelRegistry", () => {
 			const registry = ModelRegistry.create(authStorage, modelsJsonPath);
 
 			registry.registerProvider("demo-provider", {
-				baseUrl: "https://provider.test/v1",
+				baseUrl: "http://localhost:9000/v1",
 				apiKey: "test-key",
 				api: "openai-completions",
 				models: [
@@ -1118,7 +1237,7 @@ describe("ModelRegistry", () => {
 
 			expect(() =>
 				registry.registerProvider("demo-provider", {
-					baseUrl: "https://provider.test/v2",
+					baseUrl: "http://localhost:9000/v2",
 					apiKey: "test-key",
 					models: [
 						{
@@ -1196,39 +1315,39 @@ describe("ModelRegistry", () => {
 			test("baseUrl-only override keeps built-in provider models after refresh", () => {
 				const registry = ModelRegistry.create(authStorage, modelsJsonPath);
 
-				registry.registerProvider("anthropic", { baseUrl: "https://proxy.test/anthropic" });
+				registry.registerProvider("anthropic", { baseUrl: "http://localhost:9000/anthropic" });
 				registry.refresh();
 
 				const anthropicModels = getModelsForProvider(registry, "anthropic");
 				expect(anthropicModels.length).toBeGreaterThan(1);
-				expect(anthropicModels.every((m) => m.baseUrl === "https://proxy.test/anthropic")).toBe(true);
+				expect(anthropicModels.every((m) => m.baseUrl === "http://localhost:9000/anthropic")).toBe(true);
 			});
 
 			test("models-only override replaces built-in provider models after refresh", () => {
 				const registry = ModelRegistry.create(authStorage, modelsJsonPath);
 
 				registry.registerProvider("anthropic", {
-					...providerConfig("https://custom.test/anthropic", [{ id: "custom-claude" }], "anthropic-messages"),
-					baseUrl: "https://custom.test/anthropic",
+					...providerConfig("http://localhost:8100/anthropic", [{ id: "custom-claude" }], "anthropic-messages"),
+					baseUrl: "http://localhost:8100/anthropic",
 				});
 				registry.refresh();
 
 				expect(getModelsForProvider(registry, "anthropic").map((m) => m.id)).toEqual(["custom-claude"]);
-				expect(registry.find("anthropic", "custom-claude")?.baseUrl).toBe("https://custom.test/anthropic");
+				expect(registry.find("anthropic", "custom-claude")?.baseUrl).toBe("http://localhost:8100/anthropic");
 			});
 
 			test("models plus baseUrl override replaces built-in provider models after refresh", () => {
 				const registry = ModelRegistry.create(authStorage, modelsJsonPath);
 
 				registry.registerProvider("anthropic", {
-					...providerConfig("https://custom.test/anthropic", [{ id: "custom-claude" }], "anthropic-messages"),
-					baseUrl: "https://custom.test/anthropic",
+					...providerConfig("http://localhost:8100/anthropic", [{ id: "custom-claude" }], "anthropic-messages"),
+					baseUrl: "http://localhost:8100/anthropic",
 				});
-				registry.registerProvider("anthropic", { baseUrl: "https://proxy.test/anthropic" });
+				registry.registerProvider("anthropic", { baseUrl: "http://localhost:9000/anthropic" });
 				registry.refresh();
 
 				expect(getModelsForProvider(registry, "anthropic").map((m) => m.id)).toEqual(["custom-claude"]);
-				expect(registry.find("anthropic", "custom-claude")?.baseUrl).toBe("https://proxy.test/anthropic");
+				expect(registry.find("anthropic", "custom-claude")?.baseUrl).toBe("http://localhost:9000/anthropic");
 			});
 
 			test("models-only custom provider registration survives refresh", () => {
@@ -1236,7 +1355,7 @@ describe("ModelRegistry", () => {
 
 				registry.registerProvider(
 					"custom-provider",
-					providerConfig("https://custom.test/v1", [{ id: "custom-a" }, { id: "custom-b" }], "openai-completions"),
+					providerConfig("http://localhost:8100/v1", [{ id: "custom-a" }, { id: "custom-b" }], "openai-completions"),
 				);
 				registry.refresh();
 
@@ -1251,9 +1370,9 @@ describe("ModelRegistry", () => {
 
 				registry.registerProvider(
 					"custom-provider",
-					providerConfig("https://custom.test/v1", [{ id: "custom-a" }, { id: "custom-b" }], "openai-completions"),
+					providerConfig("http://localhost:8100/v1", [{ id: "custom-a" }, { id: "custom-b" }], "openai-completions"),
 				);
-				registry.registerProvider("custom-provider", { baseUrl: "https://proxy.test/custom" });
+				registry.registerProvider("custom-provider", { baseUrl: "http://localhost:9000/custom" });
 				registry.refresh();
 
 				expect(getModelsForProvider(registry, "custom-provider").map((m) => m.id)).toEqual([
@@ -1262,7 +1381,7 @@ describe("ModelRegistry", () => {
 				]);
 				expect(
 					getModelsForProvider(registry, "custom-provider").every(
-						(m) => m.baseUrl === "https://proxy.test/custom",
+						(m) => m.baseUrl === "http://localhost:9000/custom",
 					),
 				).toBe(true);
 			});
@@ -1272,14 +1391,14 @@ describe("ModelRegistry", () => {
 
 				registry.registerProvider(
 					"custom-provider",
-					providerConfig("https://custom.test/v1", [{ id: "custom-a" }, { id: "custom-b" }], "openai-completions"),
+					providerConfig("http://localhost:8100/v1", [{ id: "custom-a" }, { id: "custom-b" }], "openai-completions"),
 				);
 				registry.registerProvider("custom-provider", { headers: { "x-proxy": "enabled" } });
 				registry.refresh();
 
 				const models = getModelsForProvider(registry, "custom-provider");
 				expect(models.map((m) => m.id)).toEqual(["custom-a", "custom-b"]);
-				expect(models.every((m) => m.baseUrl === "https://custom.test/v1")).toBe(true);
+				expect(models.every((m) => m.baseUrl === "http://localhost:8100/v1")).toBe(true);
 				expect(await registry.getApiKeyAndHeaders(models[0])).toMatchObject({
 					ok: true,
 					headers: { "x-proxy": "enabled" },
@@ -1292,7 +1411,7 @@ describe("ModelRegistry", () => {
 		/** Create provider config with custom apiKey */
 		function providerWithApiKey(apiKey: string) {
 			return {
-				baseUrl: "https://example.com/v1",
+				baseUrl: "http://localhost/v1",
 				apiKey,
 				api: "anthropic-messages",
 				models: [
